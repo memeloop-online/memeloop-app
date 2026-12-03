@@ -27,7 +27,7 @@ export default [
     rules: {
       // Vite resolves these query imports and returns worker factories. ESLint's
       // filesystem resolver must not treat the query string as part of the path;
-      // scripts/verifyViteQueryImports.mjs separately verifies every backing file.
+      // The production Vite build resolves and validates the backing files.
       'import-x/no-unresolved': [
         'error',
         { caseSensitive: true, ignore: ['\\$:/', '\\?(?:nodeWorker|utilityProcess)$'] },
