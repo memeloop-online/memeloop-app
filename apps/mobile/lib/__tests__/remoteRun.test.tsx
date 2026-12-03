@@ -65,9 +65,9 @@ describe('remote run status notifications', () => {
     }
   });
 
-  it('stops transport retries when the session is disposed', async () => {
+  it('retains run identity and polling after the screen is disposed', async () => {
     vi.useFakeTimers();
-    state.getRunStatus.mockRejectedValue(new Error('peer unavailable'));
+    state.getRunStatus.mockRejectedValueOnce(new Error('peer unavailable')).mockResolvedValue({ status: { state: 'running' } });
     const session = await createMobileRemoteAgentSession('desktop', undefined, {
       conversationId: 'conversation', title: 'Test', definitionId: 'definition', lastMessageTimestamp: 0,
       lastMessagePreview: '', messageCount: 0, originNodeId: 'desktop', originClock: 0, isUserInitiated: true,
@@ -77,9 +77,19 @@ describe('remote run status notifications', () => {
     await session.start();
     await vi.advanceTimersByTimeAsync(0);
     session.dispose();
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(state.getRunStatus).toHaveBeenCalledTimes(1);
-    expect(listener.mock.calls.map(([update]) => update.status.state)).toEqual(['working']);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(state.getRunStatus).toHaveBeenCalledTimes(2);
+    const reopened = await createMobileRemoteAgentSession('desktop', undefined, {
+      conversationId: 'conversation', title: 'Test', definitionId: 'definition', lastMessageTimestamp: 0,
+      lastMessagePreview: '', messageCount: 0, originNodeId: 'desktop', originClock: 0, isUserInitiated: true,
+    });
+    await reopened.start();
+    expect(await state.instanceClient!.fetchAgent('conversation')).toMatchObject({ status: { state: 'working' } });
+    await state.instanceClient!.cancelAgent('conversation');
+    expect(state.cancel).toHaveBeenCalledWith({ runId: 'run' }, { signal: undefined });
+    state.getRunStatus.mockResolvedValue({ status: { state: 'completed' } });
+    await vi.advanceTimersByTimeAsync(750);
+    reopened.dispose();
   });
 
   it.each([

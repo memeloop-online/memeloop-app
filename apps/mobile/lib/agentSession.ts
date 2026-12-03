@@ -326,7 +326,8 @@ class RemoteAgentRuntimeBridge {
             message: content,
           },
         });
-        const accepted = await this.client.startTurn(prepared, { signal: options?.signal });
+        throwIfAborted(options?.signal);
+        const accepted = await this.client.startTurn(prepared);
         this.trackRun(conversationId, accepted.runId);
         this.updateSource.wake(conversationId);
       },
@@ -337,7 +338,8 @@ class RemoteAgentRuntimeBridge {
         return result;
       },
       retryTurn: async (request, options) => {
-        const result = await this.client.retryTurn(request, { signal: options?.signal });
+        throwIfAborted(options?.signal);
+        const result = await this.client.retryTurn(request);
         this.trackRun(request.conversationId, result.runId);
         this.updateSource.wake(request.conversationId);
         return result;
@@ -362,6 +364,7 @@ class RemoteAgentRuntimeBridge {
   }
 
   trackRun(conversationId: string, runId: string): void {
+    if (this.activeRunIds.get(conversationId) === runId) return;
     this.runControllers.get(conversationId)?.abort();
     const controller = new AbortController();
     this.runControllers.set(conversationId, controller);
@@ -456,6 +459,9 @@ export async function createMobileRemoteConversation(client: AgentDeviceRpcClien
   return meta;
 }
 
+// Execution tracking outlives mounted screens; session controllers own only subscriptions.
+const runtimeBridges = new Map<string, RemoteAgentRuntimeBridge>();
+
 export async function createMobileRemoteAgentSession(peerId: string, signal?: AbortSignal, selectedConversation?: MobileConversationMeta, activeRunId?: string): Promise<MobileRemoteAgentSession> {
   throwIfAborted(signal);
   await mobileDeviceNetwork.start();
@@ -466,7 +472,10 @@ export async function createMobileRemoteAgentSession(peerId: string, signal?: Ab
     : (await client.getMainConversation({}, { signal })).conversation;
   if (!conversation) throw new Error('remote_main_agent_not_configured');
   throwIfAborted(signal);
-  const bridge = new RemoteAgentRuntimeBridge(client);
+  const runtimeKey = JSON.stringify([peerId, conversation.conversationId]);
+  let bridge = runtimeBridges.get(runtimeKey);
+  if (!bridge) { bridge = new RemoteAgentRuntimeBridge(client); runtimeBridges.set(runtimeKey, bridge); }
+  const runtime = bridge;
   const controller = new AgentSessionController({
     agentInstanceClient: bridge.createInstanceClient(),
     conversationClient: bridge.createConversationClient(),
@@ -501,14 +510,14 @@ export async function createMobileRemoteAgentSession(peerId: string, signal?: Ab
         agentId: conversation.conversationId,
         conversationId: conversation.conversationId,
       });
-      if (activeRunId) bridge.trackRun(conversation.conversationId, activeRunId);
+      if (activeRunId) runtime.trackRun(conversation.conversationId, activeRunId);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       controller.stop();
       timelineController.dispose();
-      bridge.dispose();
+      // Run polling and cancellation identity belong to the application runtime.
     },
   };
 }

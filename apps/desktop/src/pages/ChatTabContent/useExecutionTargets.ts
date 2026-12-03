@@ -5,7 +5,8 @@ import { nanoid } from 'nanoid';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { createDesktopExecutionCoordinator, createDesktopFileAttachmentSource } from './executionCoordinatorAdapter';
+import { createDesktopFileAttachmentSource } from './executionCoordinatorAdapter';
+import { getDesktopExecutionCoordinator } from './executionRuntime';
 import { mapDesktopFile } from './sessionClients';
 
 function targetsEqual(left: RemoteAgentExecutionTarget | undefined, right: RemoteAgentExecutionTarget | undefined): boolean {
@@ -61,7 +62,8 @@ export function useExecutionTargets({
   const [localPeerId, setLocalPeerId] = useState<string>();
   const [remoteDevices, setRemoteDevices] = useState<Device[]>([]);
   const [discoveryError, setDiscoveryError] = useState<Error | null>(null);
-  const [executionSnapshot, setExecutionSnapshot] = useState<RemoteAgentExecutionSnapshot>();
+  const [observedSnapshot, setExecutionSnapshot] = useState<RemoteAgentExecutionSnapshot>();
+  const executionSnapshot = observedSnapshot?.conversationId === agent?.id ? observedSnapshot : undefined;
 
   useEffect(() => {
     let disposed = false;
@@ -98,7 +100,7 @@ export function useExecutionTargets({
 
   const coordinator = useMemo(() => {
     if (!localPeerId) return undefined;
-    return createDesktopExecutionCoordinator({
+    return getDesktopExecutionCoordinator(window.service.deviceNetwork, {
       localPeerId,
       createOperationId: nanoid,
       createProvenanceId: nanoid,
@@ -178,20 +180,15 @@ export function useExecutionTargets({
       if (snapshot.conversationId === agent?.id) setExecutionSnapshot(snapshot);
     });
     if (agent) {
-      coordinator.switchTarget(agent.id, { kind: 'local' });
+      if (!coordinator.getSnapshot(agent.id).target) coordinator.switchTarget(agent.id, { kind: 'local' });
       setExecutionSnapshot(coordinator.getSnapshot(agent.id));
     } else {
       setExecutionSnapshot(undefined);
     }
     return () => {
       unsubscribe();
-      if (agent) coordinator.stopConversation(agent.id);
     };
   }, [agent?.id, coordinator]);
-
-  useEffect(() => () => {
-    void coordinator?.dispose();
-  }, [coordinator]);
 
   const executionTargets = useMemo<AgentExecutionTarget[]>(() => [
     {

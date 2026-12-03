@@ -189,6 +189,32 @@ describe('useExecutionTargets', () => {
     );
   }
 
+  it('restores each conversation target after switching tabs and remounting', async () => {
+    installHost();
+    const refreshAgent = vi.fn().mockResolvedValue(undefined);
+    const view = renderHook(({ id }) => useExecutionTargets({ agent: { id, agentDefId: definitionId }, orderedMessages: [], refreshAgent }), {
+      initialProps: { id: conversationId },
+    });
+    await waitFor(() => {
+      expect(view.result.current.executionSnapshot?.target).toEqual({ kind: 'local' });
+    });
+    await act(async () => view.result.current.setExecutionTarget({ kind: 'remote', peerId: 'peer-remote' }));
+    view.rerender({ id: 'other-conversation' });
+    await waitFor(() => {
+      expect(view.result.current.executionSnapshot?.conversationId).toBe('other-conversation');
+    });
+    view.rerender({ id: conversationId });
+    await waitFor(() => {
+      expect(view.result.current.activeExecutionTarget).toEqual({ kind: 'remote', peerId: 'peer-remote' });
+    });
+    view.unmount();
+    const reopened = renderExecutionTargets();
+    await waitFor(() => {
+      expect(reopened.result.current.activeExecutionTarget).toEqual({ kind: 'remote', peerId: 'peer-remote' });
+    });
+    reopened.unmount();
+  });
+
   it('routes a remote turn with explicit provenance, terminal wait, and scoped convergence', async () => {
     const { sendRpc, syncWithDevice } = installHost();
     const refreshAgent = vi.fn().mockResolvedValue(undefined);
@@ -329,7 +355,7 @@ describe('useExecutionTargets', () => {
     expect(syncWithDevice).toHaveBeenCalledTimes(2);
   });
 
-  it('fences a late local IPC completion when the conversation binding is disposed', async () => {
+  it('retains a running operation when the conversation view is reopened', async () => {
     const { executeAgentTurn } = installHost();
     let resolveExecution!: () => void;
     executeAgentTurn.mockImplementation(request =>
@@ -361,8 +387,18 @@ describe('useExecutionTargets', () => {
     });
     unmount();
 
-    await expect(observed).resolves.toMatchObject({ code: 'CANCELLED' });
-    resolveExecution();
-    await Promise.resolve();
+    const reopened = renderExecutionTargets();
+    await waitFor(() => {
+      expect(reopened.result.current.executionSnapshot?.status).toBe('running');
+    });
+    await act(async () => {
+      resolveExecution();
+      await observed;
+    });
+    await expect(observed).resolves.toBeUndefined();
+    await waitFor(() => {
+      expect(reopened.result.current.executionSnapshot?.status).toBe('succeeded');
+    });
+    reopened.unmount();
   });
 });
